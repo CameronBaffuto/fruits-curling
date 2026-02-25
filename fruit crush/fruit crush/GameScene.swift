@@ -17,16 +17,19 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     }
 
     private enum Layout {
-        static let dotRadius: CGFloat = 33
-        static let currentPreviewRadius: CGFloat = 27
-        static let nextPreviewRadius: CGFloat = 21
+        static let tierPhysicsRadii: [CGFloat] = [14, 16, 18, 20, 22, 24]
+        static let tierEmojiSizes: [CGFloat] = [30, 36, 42, 48, 54, 60]
+        static let currentPreviewRadius: CGFloat = 18
+        static let nextPreviewRadius: CGFloat = 14
         static let launcherRingRadius: CGFloat = 34
-        static let launchSpawnOffsetY: CGFloat = 38
-        static let laneDotSideInset: CGFloat = 39
+        static let launchSpawnGap: CGFloat = 6
+        static let laneDotSideInset: CGFloat = 28
+        static let maxDotRadius: CGFloat = 24
     }
 
     private enum RoundState {
         case playing
+        case won
         case lost
     }
 
@@ -43,10 +46,10 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     ]
 
     private let emojiProgressions: [[String]] = [
-        ["🍏", "🫛", "🫑", "🥒", "🥑", "🥦", "🥝", "🍐"], // Green
-        ["🍋", "🌽", "🍌", "🌻", "🌾", "🍯", "🧀", "🎃"], // Yellow
-        ["🍓", "🍒", "🍎", "🍅", "🌶️", "🌹", "🍉", "🍷"], // Red
-        ["🫐", "🍇", "🫜", "🍆", "🪻", "🍠", "🍬", "🍰"]  // Blue
+        ["🍏", "🫛", "🫑", "🥒", "🥑", "🥦"], // Green
+        ["🍋", "🌽", "🍌", "🌻", "🧅", "🍍"], // Yellow
+        ["🍓", "🍒", "🍎", "🦞", "🌶️", "🍅"], // Red
+        ["🫐", "🍇", "🐟", "🍆", "🪻", "🍠"]  // Blue
     ]
 
     private var maxTier: Int {
@@ -71,6 +74,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     private let nextLabel = SKLabelNode(fontNamed: "AvenirNext-DemiBold")
     private let currentPreview = SKShapeNode(circleOfRadius: Layout.currentPreviewRadius)
     private let nextPreview = SKShapeNode(circleOfRadius: Layout.nextPreviewRadius)
+    private let completionRow = SKNode()
     private let restartButton = SKShapeNode(rectOf: CGSize(width: 122, height: 34), cornerRadius: 11)
     private let restartLabel = SKLabelNode(fontNamed: "AvenirNext-DemiBold")
 
@@ -87,6 +91,8 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     private var nextSpec = DotSpec(colorIndex: 1, tier: 0)
     private var dotID = 0
     private var mergeLocks = Set<String>()
+    private var completedColors = Set<Int>()
+    private var completionSlotLabels: [SKLabelNode] = []
     private var launchSoundName: String?
     private var mergeSoundName: String?
 
@@ -210,7 +216,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
 
                 if specA.tier < self.maxTier {
                     let upgraded = DotSpec(colorIndex: specA.colorIndex, tier: specA.tier + 1)
-                    let mergedNode = self.makeDot(spec: upgraded, radius: Layout.dotRadius)
+                    let mergedNode = self.makeDot(spec: upgraded)
                     mergedNode.position = mergePosition
                     mergedNode.setScale(0.75)
                     self.addChild(mergedNode)
@@ -219,6 +225,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
                     self.score += self.scoreForMerge(tier: specA.tier, completedChain: false)
                 } else {
                     self.score += self.scoreForMerge(tier: specA.tier, completedChain: true)
+                    self.markColorCompleted(specA.colorIndex, from: mergePosition)
                 }
 
                 self.mergeLocks.remove(mergeKey)
@@ -236,6 +243,8 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         isAiming = false
         dotID = 0
         roundState = .playing
+        completedColors.removeAll()
+        completionSlotLabels.removeAll()
 
         safeFrame = safePlayableFrame()
         backgroundColor = gardenGrassColor
@@ -250,6 +259,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         buildLane()
         buildGardenBackdrop()
         buildHud()
+        buildCompletionRow()
         spawnStarterDots(count: 0)
         refreshPreviews()
         addChild(overlayNode)
@@ -263,7 +273,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     private func buildLane() {
         let horizontalInset = safeFrame.width * 0.09
         let verticalInset: CGFloat = 14
-        let hudReserve: CGFloat = 66
+        let hudReserve: CGFloat = 106
         laneFrame = CGRect(
             x: safeFrame.minX + horizontalInset,
             y: safeFrame.minY + verticalInset,
@@ -316,7 +326,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         addChild(launcherRing)
 
         let wallNode = SKNode()
-        wallNode.physicsBody = SKPhysicsBody(edgeLoopFrom: laneFrame.insetBy(dx: 4, dy: 4))
+        wallNode.physicsBody = SKPhysicsBody(edgeLoopFrom: laneFrame.insetBy(dx: 10, dy: 10))
         wallNode.physicsBody?.categoryBitMask = PhysicsCategory.wall
         wallNode.physicsBody?.collisionBitMask = PhysicsCategory.dot
         wallNode.physicsBody?.friction = 0.25
@@ -408,7 +418,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     }
 
     private func buildHud() {
-        let hudY = safeFrame.maxY - 30
+        let hudY = safeFrame.maxY - 28
 
         scoreBadge.fillColor = SKColor(red: 0.96, green: 0.93, blue: 0.76, alpha: 1.0)
         scoreBadge.strokeColor = SKColor(red: 0.47, green: 0.62, blue: 0.31, alpha: 1.0)
@@ -500,11 +510,49 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         currentPreview.zPosition = 8
         addChild(currentPreview)
 
-        nextPreview.position = CGPoint(x: laneFrame.maxX - 24, y: hudY - 30)
+        nextPreview.position = CGPoint(x: laneFrame.maxX - 24, y: hudY - 24)
         nextPreview.zPosition = 51
         addChild(nextPreview)
 
         updateHudLayout()
+    }
+
+    private func buildCompletionRow() {
+        completionRow.removeAllChildren()
+        completionRow.zPosition = 52
+        addChild(completionRow)
+
+        let rowBackground = SKShapeNode(rectOf: CGSize(width: laneFrame.width - 24, height: 30), cornerRadius: 15)
+        rowBackground.fillColor = SKColor(red: 0.86, green: 0.93, blue: 0.79, alpha: 0.95)
+        rowBackground.strokeColor = SKColor(red: 0.47, green: 0.62, blue: 0.31, alpha: 0.45)
+        rowBackground.lineWidth = 1.3
+        rowBackground.position = CGPoint(x: laneFrame.midX, y: laneFrame.maxY + 20)
+        completionRow.addChild(rowBackground)
+
+        let slotCount = emojiProgressions.count
+        let slotRadius: CGFloat = 12
+        let spacing: CGFloat = 22
+        let totalWidth = (CGFloat(slotCount) * slotRadius * 2) + (CGFloat(slotCount - 1) * spacing)
+        let startX = laneFrame.midX - (totalWidth * 0.5) + slotRadius
+        let y = laneFrame.maxY + 20
+
+        for index in 0..<slotCount {
+            let slot = SKShapeNode(circleOfRadius: slotRadius)
+            slot.fillColor = SKColor(red: 0.90, green: 0.96, blue: 0.86, alpha: 1.0)
+            slot.strokeColor = palette[index].withAlphaComponent(0.9)
+            slot.lineWidth = 2
+            slot.position = CGPoint(x: startX + CGFloat(index) * (slotRadius * 2 + spacing), y: y)
+            completionRow.addChild(slot)
+
+            let emojiLabel = SKLabelNode(fontNamed: "AppleColorEmoji")
+            emojiLabel.text = emojiProgressions[index].last
+            emojiLabel.fontSize = 17
+            emojiLabel.alpha = 0.25
+            emojiLabel.verticalAlignmentMode = .center
+            emojiLabel.position = CGPoint(x: 0, y: -1)
+            slot.addChild(emojiLabel)
+            completionSlotLabels.append(emojiLabel)
+        }
     }
 
     private func updateHudLayout() {
@@ -534,14 +582,71 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         scoreBadge.run(pop, withKey: "scorePop")
     }
 
+    private func markColorCompleted(_ colorIndex: Int, from worldPosition: CGPoint) {
+        guard colorIndex >= 0, colorIndex < emojiProgressions.count else { return }
+        guard !completedColors.contains(colorIndex) else { return }
+
+        completedColors.insert(colorIndex)
+
+        if colorIndex < completionSlotLabels.count {
+            let slotLabel = completionSlotLabels[colorIndex]
+            slotLabel.alpha = 1.0
+            slotLabel.run(SKAction.sequence([
+                SKAction.scale(to: 1.2, duration: 0.10),
+                SKAction.scale(to: 1.0, duration: 0.10)
+            ]))
+
+            if let slotNode = slotLabel.parent {
+                let target = completionRow.convert(slotNode.position, to: self)
+                let flyer = SKLabelNode(fontNamed: "AppleColorEmoji")
+                flyer.text = emojiProgressions[colorIndex].last
+                flyer.fontSize = emojiFontSize(for: maxTier)
+                flyer.position = worldPosition
+                flyer.zPosition = 120
+                addChild(flyer)
+                flyer.run(SKAction.sequence([
+                    SKAction.group([
+                        SKAction.move(to: target, duration: 0.30),
+                        SKAction.scale(to: 0.45, duration: 0.30),
+                        SKAction.fadeOut(withDuration: 0.30)
+                    ]),
+                    SKAction.removeFromParent()
+                ]))
+            }
+        }
+
+        clearDots(ofColor: colorIndex)
+        refillUpcomingQueue()
+        refreshPreviews()
+    }
+
+    private func clearDots(ofColor colorIndex: Int) {
+        for case let dot as SKShapeNode in children {
+            guard dot.userData?["dotID"] != nil else { continue }
+            guard (dot.userData?["colorIndex"] as? Int) == colorIndex else { continue }
+            dot.removeFromParent()
+        }
+    }
+
+    private func refillUpcomingQueue() {
+        guard completedColors.count < emojiProgressions.count else { return }
+        if completedColors.contains(currentSpec.colorIndex) {
+            currentSpec = randomSpec()
+        }
+        if completedColors.contains(nextSpec.colorIndex) {
+            nextSpec = randomSpec()
+        }
+    }
+
     private func spawnStarterDots(count: Int) {
         guard count > 0 else { return }
 
         for _ in 0..<count {
-            let spec = DotSpec(colorIndex: Int.random(in: 0..<palette.count), tier: Int.random(in: 0...1))
-            let dot = makeDot(spec: spec, radius: Layout.dotRadius)
+            let spec = DotSpec(colorIndex: Int.random(in: 0..<emojiProgressions.count), tier: Int.random(in: 0...1))
+            let dot = makeDot(spec: spec)
+            let radius = dotRadius(for: spec.tier)
             dot.position = CGPoint(
-                x: CGFloat.random(in: (laneFrame.minX + Layout.laneDotSideInset)...(laneFrame.maxX - Layout.laneDotSideInset)),
+                x: CGFloat.random(in: (laneFrame.minX + radius + Layout.laneDotSideInset)...(laneFrame.maxX - radius - Layout.laneDotSideInset)),
                 y: CGFloat.random(in: (laneFrame.minY + laneFrame.height * 0.52)...(laneFrame.maxY - 48))
             )
             addChild(dot)
@@ -564,8 +669,9 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
             dy: 430 + (410 * power)
         )
 
-        let dot = makeDot(spec: currentSpec, radius: Layout.dotRadius)
-        dot.position = CGPoint(x: launcherAnchor.x, y: launcherAnchor.y + Layout.launchSpawnOffsetY)
+        let launchRadius = dotRadius(for: currentSpec.tier)
+        let dot = makeDot(spec: currentSpec)
+        dot.position = CGPoint(x: launcherAnchor.x, y: launcherAnchor.y + launchRadius + Layout.launchSpawnGap)
         addChild(dot)
         dot.physicsBody?.velocity = velocity
 
@@ -574,6 +680,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
 
         currentSpec = nextSpec
         nextSpec = randomSpec()
+        refillUpcomingQueue()
         refreshPreviews()
     }
 
@@ -593,19 +700,28 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     }
 
     private func clampedAimPoint(for point: CGPoint) -> CGPoint {
-        let x = clamped(point.x, min: laneFrame.minX + Layout.dotRadius + 4, max: laneFrame.maxX - Layout.dotRadius - 4)
-        let y = clamped(point.y, min: launcherAnchor.y + Layout.dotRadius + 8, max: laneFrame.maxY - 40)
+        let x = clamped(point.x, min: laneFrame.minX + Layout.maxDotRadius + 4, max: laneFrame.maxX - Layout.maxDotRadius - 4)
+        let y = clamped(point.y, min: launcherAnchor.y + dotRadius(for: 0) + 8, max: laneFrame.maxY - 40)
         return CGPoint(x: x, y: y)
     }
 
     private func refreshPreviews() {
-        applyVisual(spec: currentSpec, to: currentPreview, radius: Layout.currentPreviewRadius)
-        applyVisual(spec: nextSpec, to: nextPreview, radius: Layout.nextPreviewRadius)
+        if completedColors.count >= emojiProgressions.count {
+            currentPreview.alpha = 0
+            nextPreview.alpha = 0
+            return
+        }
+
+        currentPreview.alpha = 1
+        nextPreview.alpha = 1
+        applyVisual(spec: currentSpec, to: currentPreview, scale: 0.9)
+        applyVisual(spec: nextSpec, to: nextPreview, scale: 0.72)
     }
 
-    private func makeDot(spec: DotSpec, radius: CGFloat) -> SKShapeNode {
+    private func makeDot(spec: DotSpec) -> SKShapeNode {
+        let radius = dotRadius(for: spec.tier)
         let node = SKShapeNode(circleOfRadius: radius)
-        applyVisual(spec: spec, to: node, radius: radius)
+        applyVisual(spec: spec, to: node, scale: 1.0)
         node.zPosition = 12
 
         dotID += 1
@@ -614,6 +730,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         data["colorIndex"] = spec.colorIndex
         data["tier"] = spec.tier
         data["isMerging"] = false
+        data["radius"] = NSNumber(value: Double(radius))
         node.userData = data
 
         let body = SKPhysicsBody(circleOfRadius: radius)
@@ -631,7 +748,7 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         return node
     }
 
-    private func applyVisual(spec: DotSpec, to node: SKShapeNode, radius: CGFloat) {
+    private func applyVisual(spec: DotSpec, to node: SKShapeNode, scale: CGFloat) {
         node.path = nil
         node.fillColor = .clear
         node.strokeColor = .clear
@@ -651,8 +768,9 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         }
 
         label.text = emoji
-        label.fontSize = radius * 1.42
-        label.position = CGPoint(x: 0, y: -radius * 0.16)
+        let size = emojiFontSize(for: spec.tier) * scale
+        label.fontSize = size
+        label.position = CGPoint(x: 0, y: -(size * 0.10))
         label.zPosition = 1
     }
 
@@ -722,6 +840,10 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         cancelAiming()
 
         switch state {
+        case .won:
+            finishFeedback.notificationOccurred(.success)
+            AudioServicesPlaySystemSound(1025)
+            showOverlay(title: "You Win", subtitle: "All 4 fruit chains completed.\nScore \(score)\nTap to play again")
         case .lost:
             finishFeedback.notificationOccurred(.error)
             AudioServicesPlaySystemSound(1053)
@@ -768,6 +890,10 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
 
     private func evaluateRoundState() {
         guard roundState == .playing else { return }
+        if completedColors.count >= emojiProgressions.count {
+            endRound(.won)
+            return
+        }
         if hasDotTouchingLoseLine() {
             endRound(.lost)
         }
@@ -795,9 +921,10 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         let settleSpeedSquared: CGFloat = 2800
         for case let dot as SKShapeNode in children {
             guard dot.userData?["dotID"] != nil else { continue }
+            let radius = dotStoredRadius(for: dot)
             guard dot.position.y > launcherAnchor.y + 16 else { continue }
-            guard dot.position.y <= launchLineY + Layout.dotRadius + loseLineTolerance else { continue }
-            guard dot.position.y + Layout.dotRadius >= launchLineY - loseLineTolerance else { continue }
+            guard dot.position.y <= launchLineY + radius + loseLineTolerance else { continue }
+            guard dot.position.y + radius >= launchLineY - loseLineTolerance else { continue }
 
             let velocity = dot.physicsBody?.velocity ?? .zero
             let speedSquared = (velocity.dx * velocity.dx) + (velocity.dy * velocity.dy)
@@ -869,7 +996,9 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
     }
 
     private func randomSpec() -> DotSpec {
-        DotSpec(colorIndex: Int.random(in: 0..<emojiProgressions.count), tier: 0)
+        let availableColors = (0..<emojiProgressions.count).filter { !completedColors.contains($0) }
+        let chosenColor = availableColors.randomElement() ?? 0
+        return DotSpec(colorIndex: chosenColor, tier: 0)
     }
 
     private func emojiFor(spec: DotSpec) -> String {
@@ -883,6 +1012,29 @@ final class GameScene: SKScene, SKPhysicsContactDelegate {
         let safeTier = Swift.max(0, Swift.min(tier, maxTier))
         let base = Int(pow(2.0, Double(safeTier))) * 10
         return completedChain ? base * 2 : base
+    }
+
+    private func dotRadius(for tier: Int) -> CGFloat {
+        let safeTier = Swift.max(0, Swift.min(tier, Layout.tierPhysicsRadii.count - 1))
+        return Layout.tierPhysicsRadii[safeTier]
+    }
+
+    private func emojiFontSize(for tier: Int) -> CGFloat {
+        let safeTier = Swift.max(0, Swift.min(tier, Layout.tierEmojiSizes.count - 1))
+        return Layout.tierEmojiSizes[safeTier]
+    }
+
+    private func dotStoredRadius(for node: SKShapeNode) -> CGFloat {
+        if let number = node.userData?["radius"] as? NSNumber {
+            return CGFloat(truncating: number)
+        }
+        if let radius = node.userData?["radius"] as? CGFloat {
+            return radius
+        }
+        if let tier = node.userData?["tier"] as? Int {
+            return dotRadius(for: tier)
+        }
+        return dotRadius(for: 0)
     }
 
     private func safePlayableFrame() -> CGRect {
